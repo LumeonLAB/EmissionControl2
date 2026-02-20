@@ -2,6 +2,7 @@
 
 /**** Emission Control LIB ****/
 #include "ecInterface.h"
+#include "ecOscRouter.h"
 
 /**** AlloLib LIB ****/
 #include "al/io/al_File.hpp"
@@ -1188,6 +1189,42 @@ void ecInterface::onDraw(Graphics &g) {
       ImGui::SetTooltip(
         "Send a string to this address to change the "
         "output folder for recorded sound files");
+      ImGui::PopStyleVar();
+    }
+    InputText("Transport", &transportOSCArg, ImGuiInputTextFlags_EnterReturnsTrue,
+              transportOSCCallback, transportOSCCallbackUserData);
+    if (ImGui::IsItemHovered()) {
+      ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.8);
+      ImGui::SetTooltip("Send 1 to start audio engine, 0 to stop.");
+      ImGui::PopStyleVar();
+    }
+    InputText("Audio Device", &audioDeviceOSCArg, ImGuiInputTextFlags_EnterReturnsTrue,
+              audioDeviceOSCCallback, audioDeviceOSCCallbackUserData);
+    if (ImGui::IsItemHovered()) {
+      ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.8);
+      ImGui::SetTooltip("Send a string to set audio output device by name (or 'default').");
+      ImGui::PopStyleVar();
+    }
+    InputText("Load Sound File", &loadSoundFileOSCArg, ImGuiInputTextFlags_EnterReturnsTrue,
+              loadSoundFileOSCCallback, loadSoundFileOSCCallbackUserData);
+    if (ImGui::IsItemHovered()) {
+      ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.8);
+      ImGui::SetTooltip("Send a string path to load a sound file in real time.");
+      ImGui::PopStyleVar();
+    }
+    InputText("Clear Sound Files", &clearSoundFilesOSCArg, ImGuiInputTextFlags_EnterReturnsTrue,
+              clearSoundFilesOSCCallback, clearSoundFilesOSCCallbackUserData);
+    if (ImGui::IsItemHovered()) {
+      ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.8);
+      ImGui::SetTooltip("Send 1 to clear all loaded sound files.");
+      ImGui::PopStyleVar();
+    }
+    InputText("Remove Current Sound File", &removeCurrentSoundFileOSCArg,
+              ImGuiInputTextFlags_EnterReturnsTrue, removeCurrentSoundFileOSCCallback,
+              removeCurrentSoundFileOSCCallbackUserData);
+    if (ImGui::IsItemHovered()) {
+      ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.8);
+      ImGui::SetTooltip("Send 1 to remove the currently selected sound file.");
       ImGui::PopStyleVar();
     }
 
@@ -2527,87 +2564,184 @@ bool ecInterface::onMouseDown(const Mouse &m) {
 }
 
 void ecInterface::onMessage(al::osc::Message &m) {  // OSC input handling
-  // m.print();
-  if (isOSCOn) {
-    float val = 0;
-    if (m.typeTags()[0] == 's') {
+  if (!isOSCOn) {
+    return;
+  }
+
+  ec2::OscRouterMessage message;
+  message.address = m.addressPattern();
+  oscMessageType = "";
+
+  const char *typeTags = m.typeTags();
+  if (typeTags != nullptr && typeTags[0] != '\0') {
+    if (typeTags[0] == 's') {
       m >> oscValString;
       oscMessageType = "s";
-    } else if (m.typeTags()[0] == 'f') {
+      message.hasStringArg = true;
+      message.stringArg = oscValString;
+    } else if (typeTags[0] == 'f') {
       m >> oscValFloat;
       oscMessageType = "f";
-      val = oscValFloat;
-    } else if (m.typeTags()[0] == 'i') {
+      message.hasNumericArg = true;
+      message.numericArg = static_cast<double>(oscValFloat);
+    } else if (typeTags[0] == 'i') {
       m >> oscValInt;
       oscMessageType = "i";
-      val = oscValInt;
-    } else if (m.typeTags()[0] == 'd') {
+      message.hasNumericArg = true;
+      message.numericArg = static_cast<double>(oscValInt);
+    } else if (typeTags[0] == 'd') {
       m >> oscValDouble;
       oscMessageType = "d";
-      val = oscValDouble;
-    }
-
-    for (int i = 0; i < consts::NUM_PARAMS; i++) {
-      if (m.addressPattern() == granulator.ECParameters[i]->mOscArgument) {
-        if (granulator.ECParameters[i]->mOscCustomRange) {
-          val = (val - granulator.ECParameters[i]->mOscMin) /
-                fabs(granulator.ECParameters[i]->mOscMax - granulator.ECParameters[i]->mOscMin);
-          val = util::outputValInRange(val, granulator.ECParameters[i]->getCurrentMin(),
-                                       granulator.ECParameters[i]->getCurrentMax(), false);
-        }
-        granulator.ECParameters[i]->setParam(val);
-      }
-      if (m.addressPattern() == granulator.ECModParameters[i]->mOscArgument) {
-        if (granulator.ECModParameters[i]->mOscCustomRange) {
-          val =
-            (val - granulator.ECModParameters[i]->mOscMin) /
-            fabs(granulator.ECModParameters[i]->mOscMax - granulator.ECModParameters[i]->mOscMin);
-          val = util::outputValInRange(val, granulator.ECModParameters[i]->param.getCurrentMin(),
-                                       granulator.ECModParameters[i]->param.getCurrentMax(), false);
-        }
-        granulator.ECModParameters[i]->param.setParam(val);
-      }
-    }
-    for (int i = 0; i < consts::NUM_LFOS; i++) {
-      if (m.addressPattern() == granulator.LFOParameters[i]->mOscArgument) {
-        if (granulator.LFOParameters[i]->mOscCustomRange) {
-          val = (val - granulator.LFOParameters[i]->mOscMin) /
-                fabs(granulator.LFOParameters[i]->mOscMax - granulator.LFOParameters[i]->mOscMin);
-          val =
-            util::outputValInRange(val, granulator.LFOParameters[i]->frequency->getCurrentMin(),
-                                   granulator.LFOParameters[i]->frequency->getCurrentMax(), false);
-        }
-        granulator.LFOParameters[i]->frequency->setParam(val);
-      }
-    }
-    if (m.addressPattern() == morphTimeOSCArg) {
-      if (morphTimeOscCustomRange) {
-        val = (val - morphTimeOscMin) / fabs(morphTimeOscMax - morphTimeOscMin);
-        val = util::outputValInRange(val, 0, MAX_MORPH_TIME, false);
-      }
-      mPresets->setMorphTime(val);
-    }
-    if (m.addressPattern() == presetOSCArg) {
-      mPresets->recallPreset(mPresets->getPresetName(int(val)));
-    }
-    if (m.addressPattern() == fileNameOSCArg) {
-      buf1 = oscValString;
-    }
-    if (m.addressPattern() == outputFolderOSCArg) {
-      soundOutput = oscValString;
-    }
-    if (m.addressPattern() == recordOSCArg) {
-      if (val != 0) {
-        recordFilename = buf1;
-        std::cout << soundOutput << recordFilename << std::endl;
-        mRecorder.start(soundOutput + recordFilename, audioIO().framesPerSecond(),
-                        audioIO().channelsOut() <= 1 ? 1 : 2, 8192, gam::SoundFile::WAV,
-                        gam::SoundFile::FLOAT);
-      } else {
-        mRecorder.stop();
-      }
+      message.hasNumericArg = true;
+      message.numericArg = oscValDouble;
     }
   }
+
+  ec2::OscRouterContext context;
+  context.parameterBindings.reserve(consts::NUM_PARAMS);
+  context.modulationBindings.reserve(consts::NUM_PARAMS);
+  context.lfoBindings.reserve(consts::NUM_LFOS);
+
+  for (int i = 0; i < consts::NUM_PARAMS; ++i) {
+    ec2::OscRouterRangeBinding parameterBinding;
+    parameterBinding.address = granulator.ECParameters[i]->mOscArgument;
+    parameterBinding.customRange = granulator.ECParameters[i]->mOscCustomRange;
+    parameterBinding.oscMin = granulator.ECParameters[i]->mOscMin;
+    parameterBinding.oscMax = granulator.ECParameters[i]->mOscMax;
+    parameterBinding.targetMin = granulator.ECParameters[i]->getCurrentMin();
+    parameterBinding.targetMax = granulator.ECParameters[i]->getCurrentMax();
+    parameterBinding.setValue = [this, i](float value) { granulator.ECParameters[i]->setParam(value); };
+    context.parameterBindings.push_back(parameterBinding);
+
+    ec2::OscRouterRangeBinding modBinding;
+    modBinding.address = granulator.ECModParameters[i]->mOscArgument;
+    modBinding.customRange = granulator.ECModParameters[i]->mOscCustomRange;
+    modBinding.oscMin = granulator.ECModParameters[i]->mOscMin;
+    modBinding.oscMax = granulator.ECModParameters[i]->mOscMax;
+    modBinding.targetMin = granulator.ECModParameters[i]->param.getCurrentMin();
+    modBinding.targetMax = granulator.ECModParameters[i]->param.getCurrentMax();
+    modBinding.setValue = [this, i](float value) { granulator.ECModParameters[i]->param.setParam(value); };
+    context.modulationBindings.push_back(modBinding);
+  }
+
+  for (int i = 0; i < consts::NUM_LFOS; ++i) {
+    ec2::OscRouterRangeBinding lfoBinding;
+    lfoBinding.address = granulator.LFOParameters[i]->mOscArgument;
+    lfoBinding.customRange = granulator.LFOParameters[i]->mOscCustomRange;
+    lfoBinding.oscMin = granulator.LFOParameters[i]->mOscMin;
+    lfoBinding.oscMax = granulator.LFOParameters[i]->mOscMax;
+    lfoBinding.targetMin = granulator.LFOParameters[i]->frequency->getCurrentMin();
+    lfoBinding.targetMax = granulator.LFOParameters[i]->frequency->getCurrentMax();
+    lfoBinding.setValue = [this, i](float value) { granulator.LFOParameters[i]->frequency->setParam(value); };
+    context.lfoBindings.push_back(lfoBinding);
+  }
+
+  context.morphTimeAddress = morphTimeOSCArg;
+  context.morphTimeCustomRange = morphTimeOscCustomRange;
+  context.morphTimeOscMin = morphTimeOscMin;
+  context.morphTimeOscMax = morphTimeOscMax;
+  context.morphTimeTargetMin = 0.0;
+  context.morphTimeTargetMax = consts::MAX_MORPH_TIME;
+  context.setMorphTime = [this](float value) { mPresets->setMorphTime(value); };
+
+  context.presetAddress = presetOSCArg;
+  context.recallPreset = [this](int presetIndex) { mPresets->recallPreset(mPresets->getPresetName(presetIndex)); };
+
+  context.fileNameAddress = fileNameOSCArg;
+  context.setFileName = [this](const std::string &value) { buf1 = value; };
+
+  context.outputFolderAddress = outputFolderOSCArg;
+  context.setOutputFolder = [this](const std::string &value) { soundOutput = value; };
+
+  context.loadSoundFileAddress = loadSoundFileOSCArg;
+  context.loadSoundFile = [this](const std::string &value) {
+    bool success = granulator.loadSoundFileRT(value);
+    if (success && granulator.getNumberOfAudioFiles() > 0) {
+      int latest = granulator.getNumberOfAudioFiles() - 1;
+      createAudioThumbnail(granulator.soundClip[latest]->data, granulator.soundClip[latest]->size);
+    }
+  };
+
+  context.clearSoundFilesAddress = clearSoundFilesOSCArg;
+  context.clearSoundFiles = [this]() {
+    granulator.clearSoundFiles();
+    audioThumbnails.clear();
+  };
+
+  context.removeCurrentSoundFileAddress = removeCurrentSoundFileOSCArg;
+  context.removeCurrentSoundFile = [this]() {
+    if (granulator.getNumberOfAudioFiles() <= 0) {
+      return;
+    }
+
+    int removeIndex = static_cast<int>(granulator.ECParameters[consts::SOUND_FILE]->mParameter->get()) - 1;
+    removeIndex = removeIndex < 0 ? 0 : removeIndex;
+    if (removeIndex < static_cast<int>(audioThumbnails.size())) {
+      audioThumbnails.erase(audioThumbnails.begin() + removeIndex);
+    }
+    granulator.removeCurrentSoundFile();
+  };
+
+  context.recordAddress = recordOSCArg;
+  context.setRecordEnabled = [this](bool enabled) {
+    if (enabled) {
+      recordFilename = buf1;
+      std::cout << soundOutput << recordFilename << std::endl;
+      mRecorder.start(soundOutput + recordFilename, audioIO().framesPerSecond(),
+                      audioIO().channelsOut() <= 1 ? 1 : 2, 8192, gam::SoundFile::WAV,
+                      gam::SoundFile::FLOAT);
+      return;
+    }
+    mRecorder.stop();
+  };
+
+  context.transportAddress = transportOSCArg;
+  context.setTransportEnabled = [this](bool enabled) {
+    if (enabled) {
+      if (!audioIO().isRunning()) {
+        audioIO().start();
+      }
+      return;
+    }
+    if (audioIO().isRunning()) {
+      audioIO().stop();
+    }
+  };
+
+  context.audioDeviceAddress = audioDeviceOSCArg;
+  context.setAudioDevice = [this](const std::string &value) {
+    std::string requestedDevice = value;
+    if (requestedDevice == "default" || requestedDevice == "Default" || requestedDevice.empty()) {
+      requestedDevice = AudioDevice::defaultOutput().name();
+    }
+
+    AudioDevice nextDevice(requestedDevice, AudioDevice::OUTPUT);
+    if (!nextDevice.valid() || !nextDevice.hasOutput()) {
+      std::cerr << "OSC audio device not found: " << requestedDevice << std::endl;
+      return;
+    }
+
+    const bool wasRunning = audioIO().isRunning();
+    if (wasRunning) {
+      audioIO().stop();
+    }
+    if (audioIO().isOpen()) {
+      audioIO().close();
+    }
+    audioIO().deviceOut(nextDevice);
+    granulator.setOutChannels(granulator.getLeadChannel(), audioIO().channelsOutDevice());
+    granulator.setIO(&audioIO());
+    audioIO().open();
+    if (wasRunning) {
+      audioIO().start();
+    }
+
+    currentAudioDevice = nextDevice.name();
+    jsonWriteToConfig(currentAudioDevice, consts::DEFAULT_AUDIO_DEVICE_KEY);
+    std::cout << "OSC audio output set: " << currentAudioDevice << std::endl;
+  };
+
+  ec2::routeOscMessage(message, context);
 }
 
 void ecInterface::createAudioThumbnail(float *soundfile, int lengthInSamples) {
@@ -2956,6 +3090,21 @@ void ecInterface::writeJSONOSCPreset(std::string name, bool allowOverwrite) {
   temp["OSC_ARG"] = outputFolderOSCArg;
   package["OUTPUT_FOLDER"] = temp;
 
+  temp["OSC_ARG"] = transportOSCArg;
+  package["TRANSPORT"] = temp;
+
+  temp["OSC_ARG"] = audioDeviceOSCArg;
+  package["AUDIO_DEVICE"] = temp;
+
+  temp["OSC_ARG"] = loadSoundFileOSCArg;
+  package["LOAD_SOUND_FILE"] = temp;
+
+  temp["OSC_ARG"] = clearSoundFilesOSCArg;
+  package["CLEAR_SOUND_FILES"] = temp;
+
+  temp["OSC_ARG"] = removeCurrentSoundFileOSCArg;
+  package["REMOVE_CURRENT_SOUND_FILE"] = temp;
+
   osc_config.push_back(package);
 
   std::ofstream file((userPath + oscPresetsPath + filename + ".json").c_str());
@@ -3027,6 +3176,21 @@ void ecInterface::loadJSONOSCPreset(std::string osc_preset_name) {
   recordOSCArg = osc_config[0].at("RECORD").at("OSC_ARG");
   fileNameOSCArg = osc_config[0].at("FILE_NAME").at("OSC_ARG");
   outputFolderOSCArg = osc_config[0].at("OUTPUT_FOLDER").at("OSC_ARG");
+  if (osc_config[0].contains("TRANSPORT")) {
+    transportOSCArg = osc_config[0].at("TRANSPORT").at("OSC_ARG");
+  }
+  if (osc_config[0].contains("AUDIO_DEVICE")) {
+    audioDeviceOSCArg = osc_config[0].at("AUDIO_DEVICE").at("OSC_ARG");
+  }
+  if (osc_config[0].contains("LOAD_SOUND_FILE")) {
+    loadSoundFileOSCArg = osc_config[0].at("LOAD_SOUND_FILE").at("OSC_ARG");
+  }
+  if (osc_config[0].contains("CLEAR_SOUND_FILES")) {
+    clearSoundFilesOSCArg = osc_config[0].at("CLEAR_SOUND_FILES").at("OSC_ARG");
+  }
+  if (osc_config[0].contains("REMOVE_CURRENT_SOUND_FILE")) {
+    removeCurrentSoundFileOSCArg = osc_config[0].at("REMOVE_CURRENT_SOUND_FILE").at("OSC_ARG");
+  }
 }
 
 void ecInterface::deleteJSONOSCPreset(std::string osc_preset_name) {

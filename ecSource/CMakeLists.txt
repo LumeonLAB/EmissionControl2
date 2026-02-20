@@ -20,10 +20,27 @@ endif()
 # Hacky (and fragile way) to move libsndfile-1.dll to bin/Resources
 if(WIN32)
     get_filename_component(sndfile_dir ${SNDFILE_LIBRARY} DIRECTORY)
-    set(${sndfile_dir}/../bin/libsndfile-1.dll)
-    message("WINDOWS: Attempting to copy sndfile dll to bin/")
-    file(COPY ${sndfile_dir}/../bin/libsndfile-1.dll
-            DESTINATION ${CMAKE_SOURCE_DIR}/bin)
+    set(SNDFILE_DLL_CANDIDATES
+      "${sndfile_dir}/../bin/libsndfile-1.dll"
+      "${sndfile_dir}/../bin/sndfile.dll"
+      "${sndfile_dir}/../../bin/libsndfile-1.dll"
+      "${sndfile_dir}/../../bin/sndfile.dll"
+    )
+    set(SNDFILE_DLL_PATH "")
+    foreach(candidate ${SNDFILE_DLL_CANDIDATES})
+      if(EXISTS "${candidate}")
+        set(SNDFILE_DLL_PATH "${candidate}")
+        break()
+      endif()
+    endforeach()
+
+    if(SNDFILE_DLL_PATH)
+      message("WINDOWS: Copying sndfile runtime dll to bin/: ${SNDFILE_DLL_PATH}")
+      file(COPY "${SNDFILE_DLL_PATH}"
+              DESTINATION ${CMAKE_SOURCE_DIR}/bin)
+    else()
+      message(WARNING "WINDOWS: Could not locate libsndfile runtime DLL. Continuing without bin copy.")
+    endif()
 endif()
 # OSX library needed for native file dialog.
 
@@ -42,19 +59,27 @@ endif()
 
 # Windows library needed for native file dialog. **PUT HERE**
 
-set(includes
+set(ec2_core_includes
   include/emissionControl.h
-  include/ecInterface.h
+  include/ecOscRouter.h
   include/ecSynth.h
   include/utility.h
   include/const.h
 )
 
-set(srcs
+set(ec2_core_srcs
   src/emissionControl.cpp
-  src/ecInterface.cpp
+  src/ecOscRouter.cpp
   src/ecSynth.cpp
   src/utility.cpp
+)
+
+set(ec2_gui_includes
+  include/ecInterface.h
+)
+
+set(ec2_gui_srcs
+  src/ecInterface.cpp
 )
 if(APPLE)
   set(RESOURCE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/bin/EmissionControl2.app/Contents/Resources")
@@ -109,11 +134,8 @@ add_executable(${APP_NAME} MACOSX_BUNDLE
   ${ICON}
 )
 
-target_include_directories(${APP_NAME} PRIVATE 
-  ${CMAKE_SOURCE_DIR}/external
-  ${CMAKE_SOURCE_DIR}/include
-  ${CMAKE_SOURCE_DIR}/external/nativefiledialog/src/include
-  ${CMAKE_SOURCE_DIR}/external/libsamplerate/src/
+add_executable(ec2_headless
+  src/headless_main.cpp
 )
 
 
@@ -127,13 +149,13 @@ find_library(NFD_LIBRARY nfd HINTS
   ${CMAKE_SOURCE_DIR}/external/nativefiledialog/build/lib/Release/x64
 )
 
-add_library(ecLib
+add_library(ec2_core
   STATIC 
-    ${includes}
-    ${srcs}
+    ${ec2_core_includes}
+    ${ec2_core_srcs}
 )
 
-target_include_directories(ecLib PRIVATE 
+target_include_directories(ec2_core PUBLIC
   ${CMAKE_SOURCE_DIR}/external
   ${CMAKE_SOURCE_DIR}/include
 )
@@ -149,30 +171,60 @@ endif(${CMAKE_SYSTEM_NAME} MATCHES "Darwin")
 
 get_target_property(AL_EXT_LIBRARIES al_ext AL_EXT_LIBRARIES)
 
-target_link_libraries(ecLib PUBLIC 
+target_link_libraries(ec2_core PUBLIC
   al 
   "${AL_EXT_LIBRARIES}"
   samplerate
-  ${NFD_LIBRARY}
 ) 
 
+add_library(ec2_gui STATIC
+  ${ec2_gui_includes}
+  ${ec2_gui_srcs}
+)
+
+target_include_directories(ec2_gui PRIVATE
+  ${CMAKE_SOURCE_DIR}/external
+  ${CMAKE_SOURCE_DIR}/include
+  ${CMAKE_SOURCE_DIR}/external/nativefiledialog/src/include
+  ${CMAKE_SOURCE_DIR}/external/libsamplerate/src/
+)
+
+target_link_libraries(ec2_gui PUBLIC ec2_core)
+
+if(NFD_LIBRARY)
+  target_link_libraries(ec2_gui PUBLIC ${NFD_LIBRARY})
+else()
+  message(WARNING "NFD library not found; building without native file dialog linkage.")
+endif()
+
 if(APPLE)
-  target_link_libraries(ecLib PUBLIC ${Appkit})
+  target_link_libraries(ec2_gui PUBLIC ${Appkit})
 endif()
 
 if(LINUX)
-  target_link_libraries(ecLib PUBLIC ${GTK3_LIBRARIES})
+  target_link_libraries(ec2_gui PUBLIC ${GTK3_LIBRARIES})
 endif()
 
 # Link windows libraries.
 if(WIN32)
-  target_link_libraries(ecLib PUBLIC comctl32)
+  target_link_libraries(ec2_gui PUBLIC comctl32)
 endif()
 
-target_link_libraries(${APP_NAME} PUBLIC ecLib ${LIBRARIES})
+target_link_libraries(${APP_NAME} PUBLIC ec2_gui ${LIBRARIES})
+target_link_libraries(ec2_headless PRIVATE ec2_core)
 
+if(WIN32)
+  target_link_libraries(ec2_headless PRIVATE ws2_32)
+endif()
 
-set_target_properties(ecLib PROPERTIES
+add_library(ecLib ALIAS ec2_core)
+
+set_target_properties(ec2_core PROPERTIES
+  CXX_STANDARD 14
+  CXX_STANDARD_REQUIRED ON
+)
+
+set_target_properties(ec2_gui PROPERTIES
   CXX_STANDARD 14
   CXX_STANDARD_REQUIRED ON
 )
@@ -182,6 +234,14 @@ set_target_properties(${APP_NAME} PROPERTIES
   BUILD_WITH_INSTALL_RPATH 1
   INSTALL_NAME_DIR "@rpath"
   CXX_STANDARD 14
+  CXX_STANDARD_REQUIRED ON
+  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_LIST_DIR}/bin
+  RUNTIME_OUTPUT_DIRECTORY_DEBUG ${CMAKE_CURRENT_LIST_DIR}/bin
+  RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_CURRENT_LIST_DIR}/bin
+)
+
+set_target_properties(ec2_headless PROPERTIES
+  CXX_STANDARD 17
   CXX_STANDARD_REQUIRED ON
   RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_LIST_DIR}/bin
   RUNTIME_OUTPUT_DIRECTORY_DEBUG ${CMAKE_CURRENT_LIST_DIR}/bin

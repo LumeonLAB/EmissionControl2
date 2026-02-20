@@ -183,10 +183,30 @@ class ecInterface : public al::App, public al::MIDIMessageHandler {
   ImGuiInputTextCallback recordOSCCallback;
   void *recordOSCCallbackUserData;
 
+  std::string transportOSCArg = "/transport";
+  ImGuiInputTextCallback transportOSCCallback;
+  void *transportOSCCallbackUserData;
+
+  std::string audioDeviceOSCArg = "/audioDevice";
+  ImGuiInputTextCallback audioDeviceOSCCallback;
+  void *audioDeviceOSCCallbackUserData;
+
   std::string buf1 = "test.wav";
   ImGuiInputTextCallback buf1Callback;
   void *buf1CallbackUserData;
   std::string recordFilename;
+
+  std::string loadSoundFileOSCArg = "/loadSoundFile";
+  ImGuiInputTextCallback loadSoundFileOSCCallback;
+  void *loadSoundFileOSCCallbackUserData;
+
+  std::string clearSoundFilesOSCArg = "/clearSoundFiles";
+  ImGuiInputTextCallback clearSoundFilesOSCCallback;
+  void *clearSoundFilesOSCCallbackUserData;
+
+  std::string removeCurrentSoundFileOSCArg = "/removeCurrentSoundFile";
+  ImGuiInputTextCallback removeCurrentSoundFileOSCCallback;
+  void *removeCurrentSoundFileOSCCallbackUserData;
 
   void resetOSC() {
     if (oscServer != nullptr) oscServer->stop();
